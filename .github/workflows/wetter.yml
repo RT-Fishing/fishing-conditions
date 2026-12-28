@@ -1,0 +1,50 @@
+name: Wetterdaten und Seite
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    # UTC. In Neuseeland 5:06 und 13:06 Uhr Sommerzeit, im Winter eine Stunde frueher
+    - cron: '6 0,16 * * *'
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: seite
+jobs:
+  seite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Wetter und Tide holen
+        id: wetter
+        if: github.event_name != 'push'
+        continue-on-error: true
+        run: |
+          pip install -q omfiles requests numpy || true
+          python3 app/technik/holen.py app || { sleep 60; python3 app/technik/holen.py app; }
+      - name: Neue Daten sichern
+        if: github.event_name != 'push'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/daten*.json app/technik/*rohdaten.json
+          git diff --cached --quiet || { git commit -qm "Wetterdaten aktualisiert"; git push; }
+      - name: Seite packen
+        run: rm -rf app/technik/__pycache__ app/technik/*.neu app/*.neu
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: app
+      - uses: actions/deploy-pages@v5
+        id: pages
+      - name: Fehler beim Wetterabruf melden
+        if: steps.wetter.outcome == 'failure'
+        run: echo "Mindestens eine Karte wurde nicht aktualisiert, siehe Schritt 'Wetter und Tide holen'." && exit 1
